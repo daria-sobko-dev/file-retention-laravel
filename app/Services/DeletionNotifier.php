@@ -45,7 +45,10 @@ class DeletionNotifier
             ->where('deleted_at', '<=', now()->subMinute())
             ->chunkById(100, function ($files) use (&$published) {
                 foreach ($files as $file) {
-                    $this->publish($file) && $published++;
+                    if (! $this->publish($file)) {
+                        return false; // broker still down: stop now, try again next minute
+                    }
+                    $published++;
                 }
             });
 
