@@ -33,7 +33,8 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Off: no /storage/{path} routes, so uploads are reachable only via FileController::download().
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],
