@@ -1,58 +1,150 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# File Retention (Laravel test task)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+[![Tests](https://github.com/daria-sobko-dev/file-retention-laravel/actions/workflows/tests.yml/badge.svg)](https://github.com/daria-sobko-dev/file-retention-laravel/actions/workflows/tests.yml)
+[![End-to-end (docker compose)](https://github.com/daria-sobko-dev/file-retention-laravel/actions/workflows/docker.yml/badge.svg)](https://github.com/daria-sobko-dev/file-retention-laravel/actions/workflows/docker.yml)
 
-## About Laravel
+A small web app that stores PDF and DOCX files for a limited time.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- Upload one or more files from the browser without reloading the page (drag and drop, a progress bar and an error message per file). PDF and DOCX only, up to 10 MB each.
+- See and manage your files on a separate page: name, size, upload time, time left, download, delete.
+- Files are deleted automatically 24 hours after upload.
+- Every deletion, manual or automatic, publishes a message to RabbitMQ. A queue worker consumes it and emails the address set in `NOTIFY_EMAIL`.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Stack: Laravel 13 (PHP 8.4), MySQL 8.4, RabbitMQ 3, Bootstrap 5 + jQuery, Docker Compose.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Run it
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+You need Docker with Compose v2.
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+git clone https://github.com/daria-sobko-dev/file-retention-laravel.git
+cd file-retention-laravel
+docker compose up --build
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+The first build takes a few minutes. Then open:
 
-## Contributing
+| What | Where |
+| --- | --- |
+| The app | http://localhost:8080 |
+| Emails (Mailpit) | http://localhost:8025 |
+| RabbitMQ management UI | http://localhost:15672 (guest / guest) |
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+No `.env` file or manual steps are needed: migrations run automatically, and an app key is generated on first start.
 
-## Code of Conduct
+### See the 24-hour deletion in 2 minutes
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```bash
+FILE_TTL_MINUTES=2 docker compose up --build
+```
 
-## Security Vulnerabilities
+1. Upload a file at http://localhost:8080. The Manage files page shows "Deleted in 2 min".
+2. Wait about two minutes. The scheduler checks every minute, so the file disappears within 2–3 minutes.
+3. Open Mailpit at http://localhost:8025. You'll find "File deleted: your-file.pdf ... was expired after the retention period".
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Delete a file by hand on the Manage files page and a "deleted manually" email arrives within a second or two.
 
-## License
+To change where notifications go: `NOTIFY_EMAIL=you@example.com docker compose up`.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+### Watch the message go through RabbitMQ
+
+The worker consumes messages almost immediately, so the queue is usually empty. To see a message waiting in it:
+
+```bash
+docker compose stop worker
+# delete a file in the app, then open http://localhost:15672 -> Queues -> "notifications": 1 message
+docker compose start worker
+# the message is consumed and the email appears in Mailpit
+```
+
+## Run the tests
+
+With PHP 8.3+ and Composer:
+
+```bash
+composer install && cp .env.example .env && php artisan key:generate
+php artisan test
+```
+
+Feature tests use SQLite and Laravel's fakes. The integration test (`tests/Integration`) runs in CI against real MySQL and RabbitMQ containers: it deletes a file and reads the message straight from the RabbitMQ queue.
+
+GitHub Actions runs:
+
+- **Tests**: the feature tests, then the integration test with MySQL and RabbitMQ service containers.
+- **End-to-end (docker compose)**: builds and starts this exact `docker-compose.yml`, uploads two files, deletes one, checks its email in Mailpit, then waits for the other to expire (TTL = 1 minute) and checks that email too.
+
+## How it works
+
+```
+Browser (Bootstrap + jQuery)
+  │  POST /files (one file per request, CSRF token)      DELETE /files/{id}
+  ▼                                                         │
+FileController ──► FileStorageService                        ▼
+                   random name on a private disk        FileDeletionService ◄── files:purge-expired
+                   + row in stored_files                  1. atomic claim in MySQL      (scheduler, every minute)
+                                                          2. delete the file on disk
+                                                          3. after commit: DeletionNotifier
+                                                                │ publish
+                                                                ▼
+                                                         RabbitMQ queue "notifications"
+                                                                │ consume
+                                                                ▼
+                                                         worker: SendFileDeletedNotification
+                                                                └─► email to NOTIFY_EMAIL (Mailpit in Docker)
+```
+
+| Piece | File |
+| --- | --- |
+| Upload validation | `app/Http/Requests/StoreFileRequest.php` |
+| Saving uploads | `app/Services/FileStorageService.php` |
+| The only place files get deleted | `app/Services/FileDeletionService.php` |
+| Publishing to RabbitMQ + retry | `app/Services/DeletionNotifier.php` |
+| The message / worker job | `app/Jobs/SendFileDeletedNotification.php` |
+| Expiry | `app/Console/Commands/PurgeExpiredFiles.php`, scheduled in `routes/console.php` |
+| Settings | `config/filestore.php` (`FILE_TTL_MINUTES`, `FILE_MAX_KB`, `NOTIFY_EMAIL`) |
+| Front end | `resources/views/files/*`, `public/js/*` |
+
+Docker services: `nginx`, `app` (php-fpm), `mysql`, `rabbitmq`, `worker` (`queue:work`), `scheduler` (`schedule:work`), `mailpit`, and a one-off `migrate` that the others wait for.
+
+## Decisions and trade-offs
+
+**File type is checked by content, not by name.** `mimes` and `mimetypes` both use finfo, and the name's extension must also match the content. A `.exe` renamed to `.pdf` and a PDF renamed to `.docx` are both rejected.
+
+**Files are never reachable directly.** They're stored outside `public/` under random names. The user's file name is metadata only and never becomes a path. Downloads go through a controller as `attachment` with `nosniff`. URLs use ULIDs, so file ids can't be guessed by counting.
+
+**The 10 MB limit is set in three places.** Laravel allows 10 MB, PHP 12 MB (`upload_max_filesize`) / 13 MB (`post_max_size`), nginx 13 MB. The gap is on purpose: a 10–12 MB file reaches Laravel and gets a clear "larger than 10 MB" message instead of being dropped silently. The browser checks size and type before uploading too.
+
+**Exactly one notification per file.** A manual delete and the scheduler can hit the same file at the same moment. Deletion starts with an atomic `UPDATE ... WHERE id = ? AND deleted_at IS NULL`; whoever changes 0 rows lost the race and stops. Tested with parallel requests.
+
+**Publish only after commit.** The RabbitMQ message is sent after the database transaction commits, so nobody gets an email about a deletion that rolled back.
+
+**If RabbitMQ is down, deleting still works.** The deletion is the user's action and shouldn't fail because of a notification. If publishing fails, `notification_queued_at` stays empty and the purge command re-publishes it on its next run (a small outbox). The worker records `notified_at`, so a message that RabbitMQ delivers twice doesn't send a second email. Messages are persistent and the queue is durable.
+
+**Scheduler instead of a delayed message per file.** One command every minute is easy to reason about and recovers by itself after downtime. A delayed RabbitMQ message per file would need the delayed-message plugin and is lost if anything goes wrong in between. A file can live up to a minute past its 24 hours, but it's hidden and can't be downloaded from the moment it expires.
+
+**Rows are soft-deleted.** The database keeps the history (when and why each file was deleted) while the file itself is gone from disk.
+
+**The notification email is plain HTML.** A Markdown email turned a file name like `[text](https://evil.example)` into a clickable link. Found in review, fixed, and covered by a test.
+
+**Front end without a build step.** Bootstrap and jQuery are served from `public/vendor`, so there's no Node/Vite step in Docker and no CDN dependency.
+
+**Not included on purpose.** There are no users or authentication, because the task doesn't have them, so anyone who can open the app can delete any file. On a public server, auth would come first. Uploads and deletes are rate-limited (60 per minute) so nobody can fill the disk in a loop. The file list isn't paginated, since with a 24-hour lifetime it stays small.
+
+## Without Docker
+
+You need PHP 8.3+ with `pdo_mysql` and `sockets`, MySQL, and RabbitMQ.
+
+```bash
+composer install
+cp .env.example .env && php artisan key:generate   # then set DB_* and RABBITMQ_* in .env
+php artisan migrate
+php artisan serve                                                  # the app
+php artisan queue:work rabbitmq --queue=notifications              # the worker
+php artisan schedule:work                                          # the purge every minute
+```
+
+Emails go to `storage/logs/laravel.log` with `MAIL_MAILER=log`. To try it without RabbitMQ, set `NOTIFICATION_QUEUE_CONNECTION=sync`: the email is then sent right away instead of going through the queue.
+
+## How this was built
+
+With Claude as an AI pair programmer, using five prompts: plan, core, queue and Docker, self-review, tests and docs. The prompts and the reasoning behind them are in [PROMPTS.md](PROMPTS.md).
