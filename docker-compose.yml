@@ -1,0 +1,123 @@
+# docker compose up --build
+#   App:              http://localhost:8080
+#   RabbitMQ UI:      http://localhost:15672  (guest / guest)
+#   Mailpit (emails): http://localhost:8025
+#
+# Settings can be overridden from the shell or a .env file next to this one, e.g.
+#   FILE_TTL_MINUTES=2 docker compose up --build
+
+x-app: &app
+  build:
+    context: .
+    target: app
+  image: file-retention-app
+  environment: &app-env
+    APP_ENV: local
+    APP_DEBUG: "false"
+    APP_URL: http://localhost:8080
+    LOG_CHANNEL: stderr
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: 3306
+    DB_DATABASE: file_retention
+    DB_USERNAME: file_retention
+    DB_PASSWORD: secret
+    SESSION_DRIVER: database
+    CACHE_STORE: database
+    NOTIFICATION_QUEUE_CONNECTION: rabbitmq
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_QUEUE: notifications
+    MAIL_MAILER: smtp
+    MAIL_HOST: mailpit
+    MAIL_PORT: 1025
+    MAIL_FROM_ADDRESS: files@example.com
+    NOTIFY_EMAIL: ${NOTIFY_EMAIL:-admin@example.com}
+    FILE_TTL_MINUTES: ${FILE_TTL_MINUTES:-1440}
+  volumes:
+    # Uploaded files, the shared APP_KEY and logs live here; the app, worker and
+    # scheduler all see the same files.
+    - storage:/var/www/html/storage
+  restart: unless-stopped
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: file_retention
+      MYSQL_USER: file_retention
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+
+  # Runs the migrations once, then exits. Everything else waits for it.
+  migrate:
+    <<: *app
+    command: ["php", "artisan", "migrate", "--force"]
+    restart: "no"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  # Consumes "file deleted" messages from RabbitMQ and sends the email.
+  worker:
+    <<: *app
+    command: ["php", "artisan", "queue:work", "rabbitmq", "--queue=notifications", "--sleep=1", "--tries=5"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  # Runs files:purge-expired every minute.
+  scheduler:
+    <<: *app
+    command: ["php", "artisan", "schedule:work"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  nginx:
+    build:
+      context: .
+      target: web
+    image: file-retention-nginx
+    ports:
+      - "8080:80"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  mysql:
+  storage:

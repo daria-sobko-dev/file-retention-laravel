@@ -1,0 +1,64 @@
+name: Docker stack
+
+# Builds and starts the whole docker-compose stack, then drives it like a reviewer would:
+# upload a PDF, delete it, check the email arrived through RabbitMQ, then wait for an
+# uploaded file to expire (TTL = 1 minute) and check that email too.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FILE_TTL_MINUTES: 1
+      NOTIFY_EMAIL: reviewer@example.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the stack
+        run: docker compose up -d --build
+
+      - name: Wait for the app
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:8080/ && exit 0
+            sleep 3
+          done
+          docker compose ps; docker compose logs; exit 1
+
+      - name: Upload, delete, and check the email
+        run: |
+          set -euo pipefail
+          B=http://localhost:8080; J=/tmp/cookies
+          TOKEN=$(curl -fsS -c $J -b $J $B/ | grep -o 'name="csrf-token" content="[^"]*"' | sed 's/.*content="//;s/"//')
+          up() { curl -fsS -c $J -b $J -H "X-CSRF-TOKEN: $TOKEN" -H "Accept: application/json" -F "file=@tests/fixtures/$1" $B/files | jq -r .file.id; }
+
+          ID=$(up sample.pdf)
+          up sample.docx > /dev/null            # left to expire
+          curl -fsS -X DELETE -b $J -H "X-CSRF-TOKEN: $TOKEN" -H "Accept: application/json" $B/files/$ID
+
+          for i in $(seq 1 30); do
+            N=$(curl -fsS http://localhost:8025/api/v1/messages | jq .total)
+            [ "$N" -ge 1 ] && break; sleep 2
+          done
+          curl -fsS http://localhost:8025/api/v1/messages | jq -r '.messages[] | .Subject'
+          [ "$N" -ge 1 ]
+
+      - name: Wait for the expired file's email (scheduler -> RabbitMQ -> worker)
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8025/api/v1/messages | jq -e '[.messages[] | select(.Subject == "File deleted: sample.docx")] | length == 1' > /dev/null; then
+              curl -fsS http://localhost:8025/api/v1/messages | jq -r '.messages[] | "\(.Subject) -> \(.To[0].Address)"'
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose logs scheduler worker; exit 1
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
