@@ -18,7 +18,7 @@ Stack: Laravel 13 (PHP 8.4), MySQL 8.4, RabbitMQ 3, Bootstrap 5 + jQuery, Docker
 | --- | --- | --- |
 | Async uploader for PDF and DOCX via a web page | `resources/views/files/upload.blade.php`, `public/js/upload.js`, `FileController@store` | Upload at `/`: no page reload, progress per file |
 | File size limit (10 MB) | `StoreFileRequest` (`max:10240`), `docker/php/app.ini`, `docker/nginx/default.conf` | Upload an 11 MB PDF: "larger than 10 MB" |
-| File info stored in the database | `stored_files` table, `app/Models/StoredFile.php` | `docker compose exec mysql mysql -ufile_retention -psecret file_retention -e "select * from stored_files"` |
+| File info stored in the database | `stored_files` table, `app/Models/StoredFile.php` | `docker compose exec mysql mysql --default-character-set=utf8mb4 -ufile_retention -psecret file_retention -e "select original_name, deleted_reason, deleted_at, notified_at from stored_files"` |
 | Separate page to manage files: list them | `/files`, `FileController@index`, `resources/views/files/index.blade.php` | Open "Manage files" |
 | Delete files manually | `DELETE /files/{id}`, `FileController@destroy` → `FileDeletionService` | Delete button, confirm |
 | Files deleted automatically 24 h after upload | `files:purge-expired` (every minute, `routes/console.php`), `FILE_TTL_MINUTES=1440` | `FILE_TTL_MINUTES=2 docker compose up` |
