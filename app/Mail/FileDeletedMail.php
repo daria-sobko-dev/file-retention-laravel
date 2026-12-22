@@ -18,6 +18,6 @@ class FileDeletedMail extends Mailable
 
     public function content(): Content
     {
-        return new Content(markdown: 'mail.file-deleted');
+        return new Content(view: 'mail.file-deleted', text: 'mail.file-deleted-text');
     }
 }
