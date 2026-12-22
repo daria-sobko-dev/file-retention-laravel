@@ -6,7 +6,9 @@ use App\Mail\FileDeletedMail;
 use App\Models\StoredFile;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Throwable;
 
 /**
  * The message that travels through RabbitMQ. It carries only the file id;
@@ -28,16 +30,40 @@ class SendFileDeletedNotification implements ShouldQueue
 
     public function handle(): void
     {
-        $file = StoredFile::onlyTrashed()->find($this->fileId);
+        // Atomic claim, same idea as the deletion itself: RabbitMQ delivers at least once, so the
+        // same message can reach two workers at the same moment. Only the one that flips
+        // notified_at from NULL sends the email; the other sees 0 rows and stops.
+        $claimed = StoredFile::onlyTrashed()
+            ->whereKey($this->fileId)
+            ->whereNull('notified_at')
+            ->update(['notified_at' => now()]);
 
-        // Unknown id, or the email already went out (RabbitMQ delivers at least once,
-        // so the same message can arrive twice): nothing to do.
-        if (! $file || $file->notified_at) {
-            return;
+        if ($claimed === 0) {
+            return; // unknown id, or the email already went out
         }
 
-        Mail::to(config('filestore.notify_email'))->send(new FileDeletedMail($file));
+        $file = StoredFile::onlyTrashed()->findOrFail($this->fileId);
 
-        $file->forceFill(['notified_at' => now()])->saveQuietly();
+        try {
+            Mail::to(config('filestore.notify_email'))->send(new FileDeletedMail($file));
+        } catch (Throwable $e) {
+            // Release the claim so the retry (or a re-published message) can send it.
+            StoredFile::onlyTrashed()->whereKey($this->fileId)->update(['notified_at' => null]);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * All retries used up (e.g. the mail server was down for longer than the backoff).
+     * The job stays in failed_jobs, so nothing is lost silently: it's logged as an error
+     * and can be re-sent with `php artisan queue:retry all` once mail works again.
+     */
+    public function failed(?Throwable $e): void
+    {
+        Log::error('File-deleted notification failed after all retries; re-send with `php artisan queue:retry all`', [
+            'file_id' => $this->fileId,
+            'error' => $e?->getMessage(),
+        ]);
     }
 }

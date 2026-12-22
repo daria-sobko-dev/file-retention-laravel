@@ -20,6 +20,9 @@ class DeletionNotifier
     {
         try {
             SendFileDeletedNotification::dispatch($file->getKey());
+            // If this bookkeeping update fails, the outbox re-publishes later; the worker's
+            // notified_at claim makes sure that still means a single email.
+            StoredFile::withTrashed()->whereKey($file->getKey())->update(['notification_queued_at' => now()]);
         } catch (Throwable $e) {
             Log::warning('Could not publish file-deleted notification, will retry', [
                 'file_id' => $file->getKey(),
@@ -28,8 +31,6 @@ class DeletionNotifier
 
             return false;
         }
-
-        StoredFile::withTrashed()->whereKey($file->getKey())->update(['notification_queued_at' => now()]);
 
         return true;
     }

@@ -8,6 +8,8 @@ use App\Mail\FileDeletedMail;
 use App\Models\StoredFile;
 use App\Services\FileDeletionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -126,6 +128,36 @@ class DeletionTest extends TestCase
         Mail::assertSent(FileDeletedMail::class, 1);
         Mail::assertSent(FileDeletedMail::class, fn ($mail) => $mail->hasTo('reviewer@example.com')
             && $mail->file->original_name === 'contract.pdf');
+    }
+
+    public function test_a_failed_email_releases_the_claim_so_the_retry_can_send_it(): void
+    {
+        $file = $this->storedFile();
+        app(FileDeletionService::class)->delete($file, DeletionReason::Manual);
+        $job = new SendFileDeletedNotification($file->id);
+
+        // First attempt: the mail server fails (the "array" mailer from phpunit.xml, made to throw).
+        Event::listen(MessageSending::class, fn () => throw new \RuntimeException('SMTP down'));
+        try {
+            $job->handle();
+            $this->fail('The mail error should reach the queue so the job is retried.');
+        } catch (\RuntimeException) {
+        }
+        $this->assertNull(StoredFile::withTrashed()->find($file->id)->notified_at);
+
+        // Retry: mail works again, the email goes out once.
+        Event::forget(MessageSending::class);
+        $job->handle();
+        $job->handle();
+        $this->assertCount(1, app('mailer')->getSymfonyTransport()->messages());
+        $this->assertNotNull(StoredFile::withTrashed()->find($file->id)->notified_at);
+    }
+
+    public function test_deleting_a_missing_file_returns_a_plain_404_message(): void
+    {
+        $this->deleteJson('/files/01JZZZZZZZZZZZZZZZZZZZZZZZ')
+            ->assertNotFound()
+            ->assertExactJson(['message' => 'File not found. It may have been deleted already.']);
     }
 
     public function test_email_does_not_turn_a_file_name_into_a_link(): void
