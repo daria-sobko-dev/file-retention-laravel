@@ -10,6 +10,7 @@
     var maxBytes = Number($zone.data('max-bytes'));
     var allowed = ['pdf', 'docx'];
     var MAX_PARALLEL = 2;
+    var MAX_RATE_LIMIT_RETRIES = 3;
     var queue = [];
     var active = 0;
 
@@ -89,6 +90,15 @@
             var expires = new Date(res.file.expires_at).toLocaleString();
             setStatus(job.$item, 'success', 'Uploaded. It will be deleted on ' + expires + '.');
         }).fail(function (xhr) {
+            // Rate limited (more than 60 uploads a minute): wait as long as the server asks, then retry.
+            if (xhr.status === 429 && (job.retries || 0) < MAX_RATE_LIMIT_RETRIES) {
+                job.retries = (job.retries || 0) + 1;
+                var wait = parseInt(xhr.getResponseHeader('Retry-After'), 10) || 10;
+                setProgress(job.$item, 0);
+                setStatus(job.$item, 'secondary', 'Waiting ' + wait + ' s before retrying…');
+                setTimeout(function () { queue.push(job); next(); }, wait * 1000);
+                return;
+            }
             setProgress(job.$item, 100, 'bg-danger');
             setStatus(job.$item, 'danger', App.errorMessage(xhr));
         }).always(function () {

@@ -37,6 +37,7 @@
             }
             if (xhr.status === 413) return 'The file is too large.';
             if (xhr.status === 419) return 'Your session expired. Reload the page and try again.';
+            if (xhr.status === 429) return 'Too many requests at once. Wait a minute and try again.';
             if (json.message && xhr.status < 500) return json.message;
             if (xhr.status === 0) return 'Network error. Check your connection and try again.';
             return 'Something went wrong on the server. Try again in a moment.';
