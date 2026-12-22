@@ -23,6 +23,7 @@ class FileDeletionService
     {
         $deleted = DB::transaction(function () use ($file, $reason) {
             // Atomic claim: only one caller can move the row from "active" to "deleted".
+            // (SoftDeletes already adds "deleted_at IS NULL"; it's written out here because the claim depends on it.)
             // Whoever gets 0 affected rows lost the race and must not notify again.
             $claimed = StoredFile::query()
                 ->whereKey($file->getKey())

@@ -1,4 +1,4 @@
-name: Docker stack
+name: End-to-end (docker compose)
 
 # Builds and starts the whole docker-compose stack, then drives it like a reviewer would:
 # upload a PDF, delete it, check the email arrived through RabbitMQ, then wait for an
