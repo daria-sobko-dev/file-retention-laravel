@@ -11,7 +11,7 @@ enum DeletionReason: string
     {
         return match ($this) {
             self::Manual => 'deleted manually',
-            self::Expired => 'expired after the retention period',
+            self::Expired => 'deleted automatically when its retention period ended',
         };
     }
 }

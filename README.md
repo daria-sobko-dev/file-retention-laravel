@@ -133,7 +133,7 @@ Docker services: `nginx`, `app` (php-fpm), `mysql`, `rabbitmq`, `worker` (`queue
 
 **The 10 MB limit is set in three places.** Laravel allows 10 MB, PHP 12 MB (`upload_max_filesize`) / 13 MB (`post_max_size`), nginx 13 MB. The gap is on purpose: a 10–12 MB file reaches Laravel and gets a clear "larger than 10 MB" message instead of being dropped silently. The browser checks size and type before uploading too.
 
-**Exactly one notification per file.** A manual delete and the scheduler can hit the same file at the same moment. Deletion starts with an atomic `UPDATE ... WHERE id = ? AND deleted_at IS NULL`; whoever changes 0 rows lost the race and stops. Tested with parallel requests.
+**Exactly one notification per file.** A manual delete and the scheduler can hit the same file at the same moment. Deletion starts with an atomic `UPDATE ... WHERE id = ? AND deleted_at IS NULL`; whoever changes 0 rows lost the race and stops. The worker claims `notified_at` the same way, so a message delivered twice still sends one email. Covered by tests for the repeated delete and the repeated message; the truly parallel case (8 simultaneous DELETE requests → one email) was checked by hand against MySQL and RabbitMQ.
 
 **Publish only after commit.** The RabbitMQ message is sent after the database transaction commits, so nobody gets an email about a deletion that rolled back.
 
@@ -147,7 +147,11 @@ Docker services: `nginx`, `app` (php-fpm), `mysql`, `rabbitmq`, `worker` (`queue
 
 **Front end without a build step.** Bootstrap and jQuery are served from `public/vendor`, so there's no Node/Vite step in Docker and no CDN dependency.
 
-**Not included on purpose.** There are no users or authentication, because the task doesn't have them, so anyone who can open the app can delete any file. On a public server, auth would come first. Uploads and deletes are rate-limited (60 per minute) so nobody can fill the disk in a loop. The file list isn't paginated, since with a 24-hour lifetime it stays small.
+**If the email can't be sent.** The worker retries 5 times over about 7 minutes. After that the job is kept in `failed_jobs` and logged as an error, so nothing is lost silently. Re-send with `docker compose exec worker php artisan queue:retry all` once mail works again.
+
+**Rate limit.** Uploads and deletes allow 60 requests a minute per IP. The uploader waits for `Retry-After` and retries on its own, so dropping 100 files at once still works, just a bit slower.
+
+**Not included on purpose.** There are no users or authentication, because the task doesn't have them, so anyone who can open the app can delete any file. On a public server, auth would come first. The file list isn't paginated, since with a 24-hour lifetime it stays small.
 
 ## Without Docker
 
