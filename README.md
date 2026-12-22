@@ -12,6 +12,25 @@ A small web app that stores PDF and DOCX files for a limited time.
 
 Stack: Laravel 13 (PHP 8.4), MySQL 8.4, RabbitMQ 3, Bootstrap 5 + jQuery, Docker Compose.
 
+## Task requirements → where they are
+
+| Requirement (from the task) | Where | How to check |
+| --- | --- | --- |
+| Async uploader for PDF and DOCX via a web page | `resources/views/files/upload.blade.php`, `public/js/upload.js`, `FileController@store` | Upload at `/`: no page reload, progress per file |
+| File size limit (10 MB) | `StoreFileRequest` (`max:10240`), `docker/php/app.ini`, `docker/nginx/default.conf` | Upload an 11 MB PDF: "larger than 10 MB" |
+| File info stored in the database | `stored_files` table, `app/Models/StoredFile.php` | `docker compose exec mysql mysql -ufile_retention -psecret file_retention -e "select * from stored_files"` |
+| Separate page to manage files: list them | `/files`, `FileController@index`, `resources/views/files/index.blade.php` | Open "Manage files" |
+| Delete files manually | `DELETE /files/{id}`, `FileController@destroy` → `FileDeletionService` | Delete button, confirm |
+| Files deleted automatically 24 h after upload | `files:purge-expired` (every minute, `routes/console.php`), `FILE_TTL_MINUTES=1440` | `FILE_TTL_MINUTES=2 docker compose up` |
+| After deletion, an email notification via RabbitMQ to the address in `.env` | `DeletionNotifier` → RabbitMQ queue `notifications` → `SendFileDeletedNotification` → `FileDeletedMail` to `NOTIFY_EMAIL` | Mailpit at :8025, RabbitMQ UI at :15672 |
+| Publishing to RabbitMQ is required, real SMTP is optional | Real message in RabbitMQ; emails go to Mailpit (SMTP catcher) in Docker, to the log otherwise | `tests/Integration/RabbitMqNotificationTest.php` reads it from the queue |
+| Notification on manual deletion too, not only after 24 h | Both paths call the same `FileDeletionService::delete()` | `DeletionTest` covers both reasons |
+| Laravel + PHP 8, MySQL, RabbitMQ, Bootstrap + jQuery | Laravel 13 / PHP 8.4, MySQL 8.4, RabbitMQ 3, Bootstrap 5.3 + jQuery 3.8 | `composer.json`, `docker-compose.yml`, `public/vendor` |
+| Docker / Docker Compose (a plus) | `Dockerfile`, `docker-compose.yml` | `docker compose up --build` |
+| Code in a repository, launch guide in README.md | This repository, this file | — |
+
+The management page covers Create (the upload page), Read (the list and downloads) and Delete. There's no "edit" action because the task only asks to view and delete.
+
 ## Run it
 
 You need Docker with Compose v2.
@@ -44,7 +63,7 @@ FILE_TTL_MINUTES=2 docker compose up --build
 
 Delete a file by hand on the Manage files page and a "deleted manually" email arrives within a second or two.
 
-To change where notifications go: `NOTIFY_EMAIL=you@example.com docker compose up`.
+To change where notifications go, put `NOTIFY_EMAIL=you@example.com` in a `.env` file next to `docker-compose.yml` (Compose reads it), or run `NOTIFY_EMAIL=you@example.com docker compose up`. Without Docker, set `NOTIFY_EMAIL` in the app's `.env`.
 
 ### Watch the message go through RabbitMQ
 
