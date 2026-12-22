@@ -141,6 +141,8 @@ Docker services: `nginx`, `app` (php-fpm), `mysql`, `rabbitmq`, `worker` (`queue
 
 **Scheduler instead of a delayed message per file.** One command every minute is easy to reason about and recovers by itself after downtime. A delayed RabbitMQ message per file would need the delayed-message plugin and is lost if anything goes wrong in between. A file can live up to a minute past its 24 hours, but it's hidden and can't be downloaded from the moment it expires.
 
+**The worker polls instead of subscribing.** The worker runs `queue:work`, which asks RabbitMQ for a message about once a second (`basic.get`), so the RabbitMQ UI shows 0 consumers. The driver also offers a subscribing worker (`rabbitmq:consume`), but with this Laravel version (13.48) and driver version (15.0.2) it fails on every message (`ArgumentCountError` in `Worker::registerTimeoutHandler()`). I tried it against a real broker before switching, so it stays on `queue:work`. Once the driver is fixed, switching is a one-line change in `docker-compose.yml`.
+
 **Rows are soft-deleted.** The database keeps the history (when and why each file was deleted) while the file itself is gone from disk.
 
 **The notification email is plain HTML.** A Markdown email turned a file name like `[text](https://evil.example)` into a clickable link. Found in review, fixed, and covered by a test.
