@@ -14,11 +14,24 @@
     function refreshCountdowns() {
         $('[data-expires]').each(function () {
             var left = App.timeLeft($(this).data('expires'));
-            $(this).text(left || 'Deleting now…').toggleClass('text-danger', !left);
+            if (left) $(this).text(left);
         });
     }
     refreshCountdowns();
     setInterval(refreshCountdowns, 30000);
+
+    // When a file's time is up, the server already treats it as gone (hidden from the list,
+    // download returns 404) and the scheduler removes it within a minute. Remove the row at that
+    // moment too, instead of leaving a stale row on a page nobody reloads.
+    $('#files-body tr[data-id]').each(function () {
+        var $row = $(this);
+        var ms = new Date($row.find('[data-expires]').data('expires')).getTime() - Date.now();
+        setTimeout(function () {
+            $row.find('button, a').addClass('disabled').attr('aria-disabled', 'true');
+            removeRow($row);
+            showAlert('info', 'A file reached the end of its retention period and was removed.');
+        }, Math.max(0, Math.min(ms, 2147483647))); // setTimeout's max delay is ~24.8 days
+    });
 
     $('#files-body').on('click', '.js-delete', function () {
         var $btn = $(this);
