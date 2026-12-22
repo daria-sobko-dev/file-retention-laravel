@@ -38,6 +38,16 @@ return [
             'report' => false,
         ],
 
+        // Uploaded PDF/DOCX files. Private: outside public/, never served directly,
+        // only streamed through FileController::download().
+        'uploads' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/uploads'),
+            'serve' => false,
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
