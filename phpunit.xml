@@ -5,11 +5,12 @@
          colors="true"
 >
     <testsuites>
-        <testsuite name="Unit">
-            <directory>tests/Unit</directory>
-        </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Needs real MySQL + RabbitMQ (see .github/workflows/tests.yml); skipped otherwise. -->
+        <testsuite name="Integration">
+            <directory>tests/Integration</directory>
         </testsuite>
     </testsuites>
     <source>
@@ -32,5 +33,8 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="NOTIFICATION_QUEUE_CONNECTION" value="sync"/>
+        <env name="NOTIFY_EMAIL" value="reviewer@example.com"/>
+        <env name="FILE_TTL_MINUTES" value="1440"/>
     </php>
 </phpunit>
