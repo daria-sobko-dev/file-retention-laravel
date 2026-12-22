@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class StoreFileRequest extends FormRequest
 {
@@ -18,11 +19,26 @@ class StoreFileRequest extends FormRequest
                 'required',
                 'file',
                 'max:'.config('filestore.max_kb'),
-                // Both rules look at the real content (finfo), so "virus.exe" renamed to
-                // "virus.pdf" fails, and so does a PDF renamed to ".docx".
+                // Both rules look at the real content (finfo), so "virus.exe" renamed to "virus.pdf" fails.
                 'mimes:'.implode(',', config('filestore.allowed_extensions')),
                 'mimetypes:'.implode(',', config('filestore.allowed_mimes')),
             ],
+        ];
+    }
+
+    /** The name's extension must match the real content: a PDF renamed to ".docx" is rejected too. */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator) {
+                $file = $this->file('file');
+                if ($validator->errors()->has('file') || ! $file) {
+                    return;
+                }
+                if (strtolower($file->getClientOriginalExtension()) !== $file->guessExtension()) {
+                    $validator->errors()->add('file', 'The file extension does not match its content.');
+                }
+            },
         ];
     }
 
