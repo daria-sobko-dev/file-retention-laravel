@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\DeletionReason;
+use App\Events\StoredFileDeleted;
+use App\Models\StoredFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+
+/**
+ * The only place where stored files are deleted.
+ * Used by the controller (manual delete) and by the purge command (expiry).
+ */
+class FileDeletionService
+{
+    /**
+     * Returns true if this call deleted the file, false if it was already deleted
+     * (for example, a manual delete and the scheduler hit the same file at once).
+     */
+    public function delete(StoredFile $file, DeletionReason $reason): bool
+    {
+        $deleted = DB::transaction(function () use ($file, $reason) {
+            // Atomic claim: only one caller can move the row from "active" to "deleted".
+            // Whoever gets 0 affected rows lost the race and must not notify again.
+            $claimed = StoredFile::query()
+                ->whereKey($file->getKey())
+                ->whereNull('deleted_at')
+                ->update([
+                    'deleted_at' => now(),
+                    'deleted_reason' => $reason->value,
+                ]);
+
+            if ($claimed === 0) {
+                return false;
+            }
+
+            // If removing the file throws, the transaction rolls back and the row stays
+            // active, so the next purge run tries again. Deleting a missing file is not an error.
+            Storage::disk(config('filestore.disk'))->delete($file->path);
+
+            return true;
+        });
+
+        if ($deleted) {
+            $file->refresh();
+            // Dispatched only after commit, so nobody is told about a deletion that rolled back.
+            StoredFileDeleted::dispatch($file, $reason);
+        }
+
+        return $deleted;
+    }
+}
