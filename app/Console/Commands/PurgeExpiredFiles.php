@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\DeletionReason;
 use App\Models\StoredFile;
+use App\Services\DeletionNotifier;
 use App\Services\FileDeletionService;
 use Illuminate\Console\Command;
 use Throwable;
@@ -14,7 +15,7 @@ class PurgeExpiredFiles extends Command
 
     protected $description = 'Delete files whose retention period is over and notify about each one';
 
-    public function handle(FileDeletionService $deletion): int
+    public function handle(FileDeletionService $deletion, DeletionNotifier $notifier): int
     {
         $deleted = 0;
         $failed = 0;
@@ -22,7 +23,6 @@ class PurgeExpiredFiles extends Command
         // chunkById keeps memory flat and is safe while rows drop out of the query as we delete them.
         StoredFile::query()
             ->expired()
-            ->select(['id', 'path', 'original_name', 'mime_type', 'size', 'expires_at', 'created_at'])
             ->chunkById(100, function ($files) use ($deletion, &$deleted, &$failed) {
                 foreach ($files as $file) {
                     try {
@@ -35,7 +35,12 @@ class PurgeExpiredFiles extends Command
                 }
             });
 
-        $this->info("Deleted {$deleted} expired file(s)".($failed ? ", {$failed} failed and will be retried" : '').'.');
+        // Outbox retry: deletions whose RabbitMQ message didn't go out (broker was down).
+        $republished = $notifier->retryPending();
+
+        $this->info("Deleted {$deleted} expired file(s)"
+            .($failed ? ", {$failed} failed and will be retried" : '')
+            .($republished ? ", re-published {$republished} pending notification(s)" : '').'.');
 
         return $failed ? self::FAILURE : self::SUCCESS;
     }

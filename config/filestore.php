@@ -22,4 +22,8 @@ return [
     // Where "file deleted" notifications go.
     'notify_email' => env('NOTIFY_EMAIL', 'admin@example.com'),
 
+    // Queue connection for those notifications. RabbitMQ by default; "sync" is handy
+    // for running the app without a broker (the email is then sent inside the request).
+    'notification_connection' => env('NOTIFICATION_QUEUE_CONNECTION', 'rabbitmq'),
+
 ];

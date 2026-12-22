@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\DeletionReason;
-use App\Events\StoredFileDeleted;
 use App\Models\StoredFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -14,6 +13,8 @@ use Illuminate\Support\Facades\Storage;
  */
 class FileDeletionService
 {
+    public function __construct(private readonly DeletionNotifier $notifier) {}
+
     /**
      * Returns true if this call deleted the file, false if it was already deleted
      * (for example, a manual delete and the scheduler hit the same file at once).
@@ -43,9 +44,9 @@ class FileDeletionService
         });
 
         if ($deleted) {
-            $file->refresh();
-            // Dispatched only after commit, so nobody is told about a deletion that rolled back.
-            StoredFileDeleted::dispatch($file, $reason);
+            // Published only after commit, so nobody is told about a deletion that rolled back.
+            // The atomic claim above guarantees this line runs once per file.
+            $this->notifier->publish($file);
         }
 
         return $deleted;
