@@ -90,7 +90,9 @@ services:
   # Consumes "file deleted" messages from RabbitMQ and sends the email.
   worker:
     <<: *app
-    command: ["php", "artisan", "queue:work", "rabbitmq", "--queue=notifications", "--sleep=1", "--tries=5"]
+    # Declare the queue first (safe to repeat), so the worker never polls a queue that doesn't
+    # exist yet; otherwise RabbitMQ logs "no queue 'notifications'" every second until the first deletion.
+    command: ["sh", "-c", "php artisan rabbitmq:queue-declare notifications rabbitmq && exec php artisan queue:work rabbitmq --queue=notifications --sleep=1 --tries=5"]
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -162,6 +162,7 @@ composer install
 cp .env.example .env && php artisan key:generate   # then set DB_* and RABBITMQ_* in .env
 php artisan migrate
 php artisan serve                                                  # the app
+php artisan rabbitmq:queue-declare notifications rabbitmq          # once: create the queue
 php artisan queue:work rabbitmq --queue=notifications              # the worker
 php artisan schedule:work                                          # the purge every minute
 ```

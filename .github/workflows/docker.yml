@@ -59,6 +59,13 @@ jobs:
           done
           docker compose logs scheduler worker; exit 1
 
+      - name: No RabbitMQ channel errors (the worker declares its queue on start)
+        run: |
+          if docker compose logs rabbitmq | grep -q "no queue 'notifications'"; then
+            docker compose logs rabbitmq | grep "no queue" | head -5; exit 1
+          fi
+          echo "clean"
+
       - name: Logs on failure
         if: failure()
         run: docker compose logs
