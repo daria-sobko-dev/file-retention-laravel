@@ -27,7 +27,7 @@ class FileController extends Controller
     public function index(): View
     {
         return view('files.index', [
-            'files' => StoredFile::query()->latest()->get(),
+            'files' => StoredFile::query()->where('expires_at', '>', now())->latest()->get(),
         ]);
     }
 
@@ -41,8 +41,13 @@ class FileController extends Controller
 
     public function download(StoredFile $file): StreamedResponse
     {
+        $disk = Storage::disk(config('filestore.disk'));
+
+        // Past its retention period (purge runs once a minute) or missing on disk: treat as gone.
+        abort_if($file->expires_at->isPast() || ! $disk->exists($file->path), 404);
+
         // Always "attachment" + nosniff: the browser saves the file and never renders or guesses it.
-        return Storage::disk(config('filestore.disk'))->download(
+        return $disk->download(
             $file->path,
             $file->original_name,
             ['Content-Type' => $file->mime_type, 'X-Content-Type-Options' => 'nosniff'],
