@@ -58,7 +58,7 @@ services:
   rabbitmq:
     image: rabbitmq:3-management-alpine
     ports:
-      - "15672:15672"
+      - "127.0.0.1:15672:15672"   # guest/guest: keep it off the local network
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -68,7 +68,7 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     ports:
-      - "8025:8025"
+      - "127.0.0.1:8025:8025"
 
   # Runs the migrations once, then exits. Everything else waits for it.
   migrate:
